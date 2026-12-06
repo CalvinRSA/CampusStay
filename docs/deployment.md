@@ -1,6 +1,6 @@
 # Render deployment and rollback
 
-This cleanup was prepared locally from `main` at `228a0a8`. The repository has no tracked Render Blueprint, Dockerfile or CI configuration. The URLs below come from the source. The live settings, service types, linked branches, auto-deploy settings, provider connections and last successful deployment SHA still require dashboard confirmation.
+This cleanup was prepared locally from `main` at `228a0a8`. The repository has no tracked Render Blueprint or Dockerfile. The URLs below come from the source. The live settings, service types, linked branches, auto-deploy settings, provider connections and last successful deployment SHA still require dashboard confirmation.
 
 | Render setting | Frontend, if configured as a Static Site | Backend Web Service |
 | --- | --- | --- |

@@ -38,7 +38,23 @@ Starting the API calls SQLAlchemy's `create_all` against the configured database
 
 From `frontend/`, run `npm ci`, `npm run typecheck`, `npm run build` and `npm run lint`. Commit `package-lock.json` along with intentional dependency changes. There is no frontend test script.
 
-From `backend/` with dependencies installed, run `python -m unittest discover` and `python -m compileall -q app create_admin.py`. The baseline ships no backend test suite, so discovery reports zero tests. Start the API against a disposable database and check `/health` and `/openapi.json`. Use the flows in the [deployment checklist](deployment.md#smoke-checks) with local or isolated test data before release.
+The GitHub Actions workflow runs on pull requests and on pushes to `main`. The **Frontend** job installs from the lockfile, runs lint and TypeScript checks, builds, and checks the static output. The **Backend** job provisions PostgreSQL 17 and runs the API smoke test with test credentials and mocked provider calls. Render remains responsible for deployment after merge.
+
+The lint command uses [ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions) for existing errors by file and rule, and a limit of two existing warnings. If a change resolves a suppressed issue, run `npm run lint -- --prune-suppressions` and commit the reduced baseline.
+
+From `backend/`, create an empty local PostgreSQL database named `campusstay_test`. Use the same setup as above with this database name. Then run the following in your virtual environment:
+
+```sh
+python -m pip install -r requirements-test.txt
+export DATABASE_URL=postgresql://campusstay:local-password@127.0.0.1:5432/campusstay_test
+export SECRET_KEY=local-test-key RESEND_API_KEY=mock-only FRONTEND_URL=http://localhost:5173
+export R2_ACCOUNT_ID=example R2_ACCESS_KEY_ID=placeholder R2_SECRET_ACCESS_KEY=placeholder
+export R2_BUCKET=campusstay-test R2_PUBLIC_URL=https://uploads.example.invalid
+python -m compileall -q app create_admin.py tests
+python -m unittest discover -s tests -v
+```
+
+Use a fresh database for each run. The test creates sample accounts, a property and an application. Use the flows in the [deployment checklist](deployment.md#smoke-checks) for live provider verification.
 
 If the API fails before startup, check the database connection, signing key and all five R2 variables. If the dev browser receives a proxy error, start Uvicorn and verify the port matches `VITE_API_PROXY_TARGET`. To test the production build with the local API, build with `VITE_API_BASE_URL=/api npm run build` and run `npm run preview` with the API running.
 
