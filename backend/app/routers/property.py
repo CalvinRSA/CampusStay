@@ -2,7 +2,7 @@ import logging
 # app/routers/property.py
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from .. import models, database
 
 # ✅ IMPORTANT: Set redirect_slashes=False to prevent 307 redirects
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/properties", tags=["Properties"], redirect_slashes=F
 def get_properties(db: Session = Depends(database.get_db)):
     """Get all properties (public endpoint)"""
     try:
-        properties = db.query(models.Property).all()
+        properties = db.query(models.Property).options(selectinload(models.Property.images)).all()
         
         result = []
         for prop in properties:

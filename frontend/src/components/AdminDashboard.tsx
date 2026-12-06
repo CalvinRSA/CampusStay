@@ -1,5 +1,9 @@
-import { API_BASE } from '../utils/api';
-import { useState, useEffect, type FormEvent } from 'react';
+import { apiRequest, fetcher } from '../utils/api';
+import { logout, type SessionUser } from '../utils/auth';
+import { useNavigate } from 'react-router-dom';
+import Loading from './Loading';
+import DashboardLoadError from './DashboardLoadError';
+import { useState, useEffect, useCallback, useRef, type FormEvent } from 'react';
 import {
   Home,
   Shield,
@@ -24,7 +28,6 @@ import {
   AlertCircle,
   Eye,
   User,
-  Loader,
 } from 'lucide-react';
 
 interface Property {
@@ -74,7 +77,7 @@ interface ConfirmDialog {
   show: boolean;
   title: string;
   message: string;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   type: 'danger' | 'warning' | 'info';
 }
 
@@ -87,18 +90,19 @@ const CAMPUSES = [
   'Garankuwa Campus',
 ];
 
-export default function AdminDashboard() {
-  // ✅ ALL HOOKS FIRST - Before any returns!
-  const [authReady, setAuthReady] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<any>(null);
+export default function AdminDashboard({ token, user }: { token: string; user: SessionUser }) {
+  const navigate = useNavigate();
   const [properties, setProperties] = useState<Property[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [activeTab, setActiveTab] = useState<'properties' | 'applications' | 'analytics'>('properties');
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingProperty, setEditingProperty] = useState<Property | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadErrors, setLoadErrors] = useState<string[]>([]);
+  const loadController = useRef<AbortController | null>(null);
+  const [savingProperty, setSavingProperty] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [viewingDocs, setViewingDocs] = useState<Application | null>(null);
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [selectedPropertyForAnalytics, setSelectedPropertyForAnalytics] = useState<number | null>(null);
@@ -133,110 +137,62 @@ export default function AdminDashboard() {
     removedImages: [] as string[],
   });
 
-  const API = `${API_BASE}/admin`;
+  const API = '/admin';
 
+  const notificationId = useRef(0);
   const showNotification = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
-    const id = Date.now();
+    const id = ++notificationId.current;
     setNotifications(prev => [...prev, { id, type, message }]);
     setTimeout(() => {
       setNotifications(prev => prev.filter(n => n.id !== id));
     }, 5000);
   };
 
-  const showConfirm = (title: string, message: string, onConfirm: () => void, type: 'danger' | 'warning' | 'info' = 'info') => {
+  const showConfirm = (title: string, message: string, onConfirm: () => void | Promise<void>, type: 'danger' | 'warning' | 'info' = 'info') => {
     setConfirmDialog({ show: true, title, message, onConfirm, type });
   };
 
-  const fetchWithAuth = async (input: string, init?: RequestInit) => {
-    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    if (!(init?.body instanceof FormData)) headers['Content-Type'] = 'application/json';
-    return fetch(input, { ...init, headers });
-  };
+  const fetchWithAuth = (endpoint: string, options?: RequestInit) => apiRequest(endpoint, options, token);
 
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      
-      const [propRes, appRes, statsRes] = await Promise.all([
-        fetchWithAuth(`${API}/properties`),
-        fetchWithAuth(`${API}/applications`),
-        fetchWithAuth(`${API}/stats`),
-      ]);
-      
-      
-      if (propRes.ok) setProperties(await propRes.json());
-      if (appRes.ok) setApplications(await appRes.json());
-      if (statsRes.ok) setStats(await statsRes.json());
-      
-      // Show error for any failed requests
-      if (!propRes.ok || !appRes.ok || !statsRes.ok) {
-        const errors = [];
-        if (!propRes.ok) errors.push('properties');
-        if (!appRes.ok) errors.push('applications');
-        if (!statsRes.ok) errors.push('stats');
-        showNotification('warning', `Failed to load: ${errors.join(', ')}`);
-      }
-    } catch (err: any) {
-      showNotification('error', err.message || 'Failed to load data');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadData = useCallback(async () => {
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
+    const options = { signal: controller.signal };
+    const [propertiesResult, applicationsResult, statsResult] = await Promise.allSettled([
+      fetcher<Property[]>('/admin/properties', options, token),
+      fetcher<Application[]>('/admin/applications', options, token),
+      fetcher<Stats>('/admin/stats', options, token),
+    ]);
+    if (controller.signal.aborted) return;
+    const errors: string[] = [];
+    if (propertiesResult.status === 'fulfilled') setProperties(propertiesResult.value);
+    else errors.push('properties');
+    if (applicationsResult.status === 'fulfilled') setApplications(applicationsResult.value);
+    else errors.push('applications');
+    if (statsResult.status === 'fulfilled') setStats(statsResult.value);
+    else errors.push('statistics');
+    setLoadErrors(errors);
+    setLoading(false);
+  }, [token]);
 
-  // Check auth on mount
   useEffect(() => {
-    const checkAuth = () => {
-      const storedToken = localStorage.getItem('access_token');
-      const userJson = localStorage.getItem('user');
-      const storedUser = userJson ? JSON.parse(userJson) : null;
-      
-      
-      setToken(storedToken);
-      setUser(storedUser);
-      setAuthReady(true);
+    let active = true;
+    queueMicrotask(() => { if (active) void loadData(); });
+    return () => {
+      active = false;
+      loadController.current?.abort();
     };
+  }, [loadData]);
 
-    checkAuth();
-    window.addEventListener('auth-change', checkAuth);
-    return () => window.removeEventListener('auth-change', checkAuth);
-  }, []);
-
-  // Load data when authenticated
-  useEffect(() => {
-    if (authReady && token && user?.role === 'admin') {
-      loadData();
-    }
-  }, [authReady, token, user]);
-
-  // ✅ NOW conditional returns are AFTER all hooks
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-orange-600 mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!token || !user || user.role !== 'admin') {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100">
-        <div className="text-center">
-          <Shield className="w-16 h-16 text-orange-600 mx-auto mb-4" />
-          <h2 className="text-2xl font-bold text-gray-800 mb-2">Access Restricted</h2>
-          <p className="text-gray-600 mb-6">This page is for administrators only.</p>
-          <a href="/" className="inline-flex items-center gap-2 bg-orange-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-orange-700 transition">
-            <Home className="w-5 h-5" /> Back to Home
-          </a>
-        </div>
-      </div>
-    );
+  function refreshData() {
+    setLoading(true);
+    void loadData();
   }
 
   const loadApplicationDetails = async (appId: number) => {
     setLoadingDocs(true);
+    setViewingDocs(null);
     try {
       const res = await fetchWithAuth(`${API}/applications/${appId}`);
       if (res.ok) {
@@ -261,7 +217,7 @@ export default function AdminDashboard() {
           const res = await fetchWithAuth(`${API}/applications/${appId}/${status}`, { method: 'POST' });
           if (res.ok) {
             showNotification('success', `Application ${status} successfully!`);
-            loadData();
+            refreshData();
             setViewingDocs(null);
           } else {
             const err = await res.json();
@@ -284,7 +240,7 @@ export default function AdminDashboard() {
           const res = await fetchWithAuth(`${API}/applications/${appId}`, { method: 'DELETE' });
           if (res.ok) {
             showNotification('success', 'Application deleted successfully');
-            loadData();
+            refreshData();
           } else {
             const err = await res.json();
             showNotification('error', err.detail || 'Failed to delete application');
@@ -306,7 +262,7 @@ export default function AdminDashboard() {
           const res = await fetchWithAuth(`${API}/properties/${id}`, { method: 'DELETE' });
           if (res.ok) {
             showNotification('success', 'Property deleted successfully');
-            loadData();
+            refreshData();
           } else {
             showNotification('error', 'Failed to delete property');
           }
@@ -318,11 +274,20 @@ export default function AdminDashboard() {
     );
   };
 
-  const logout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('user');
-    window.location.href = '/';
-  };
+  async function confirmAction() {
+    setConfirming(true);
+    try {
+      await confirmDialog.onConfirm();
+    } finally {
+      setConfirming(false);
+      setConfirmDialog(current => ({ ...current, show: false }));
+    }
+  }
+
+  function signOut() {
+    logout();
+    navigate('/', { replace: true });
+  }
 
   const getStatusBadge = (status: string) => {
     const config: any = {
@@ -356,19 +321,22 @@ export default function AdminDashboard() {
     formData.append('campus_intake', addForm.campus_intake.join(', '));
     addForm.images.forEach(img => formData.append('images', img));
 
+    setSavingProperty(true);
     try {
       const res = await fetchWithAuth(`${API}/properties`, { method: 'POST', body: formData });
       if (res.ok) {
         showNotification('success', 'Property added successfully!');
         setShowAddForm(false);
         setAddForm({ title: '', address: '', is_bachelor: false, available_flats: '', space_per_student: '', campus_intake: [], images: [] });
-        loadData();
+        refreshData();
       } else {
         const err = await res.json();
         showNotification('error', err.detail || 'Failed to add property');
       }
-    } catch (err) {
+    } catch {
       showNotification('error', 'Network error. Please try again.');
+    } finally {
+      setSavingProperty(false);
     }
   };
 
@@ -410,18 +378,21 @@ export default function AdminDashboard() {
     editForm.newImages.forEach(img => formData.append('new_images', img));
     editForm.removedImages.forEach(url => formData.append('remove_images', url));
     
+    setSavingProperty(true);
     try {
       const res = await fetchWithAuth(`${API}/properties/${editingProperty.id}`, { method: 'PUT', body: formData });
       if (res.ok) {
         showNotification('success', 'Property updated successfully!');
         setEditingProperty(null);
-        loadData();
+        refreshData();
       } else {
         const err = await res.json();
         showNotification('error', err.detail || 'Failed to update property');
       }
-    } catch (err) {
+    } catch {
       showNotification('error', 'Network error. Please try again.');
+    } finally {
+      setSavingProperty(false);
     }
   };
 
@@ -470,6 +441,13 @@ export default function AdminDashboard() {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      <div className="mx-auto max-w-7xl px-4">
+        <DashboardLoadError sections={loadErrors} retry={refreshData} />
+        {loading && properties.length > 0 && <Loading inline label="Refreshing dashboard…" />}
+      </div>
+      {loadingDocs && <div className="fixed inset-0 z-50 grid place-items-center bg-black/40">
+        <div className="rounded-lg bg-white px-8"><Loading label="Loading documents…" /></div>
+      </div>}
       {/* Notifications */}
       <div className="fixed top-4 right-4 z-50 space-y-2" style={{ maxWidth: '400px' }}>
         {notifications.map(notif => (
@@ -500,14 +478,15 @@ export default function AdminDashboard() {
               <p className="text-gray-700">{confirmDialog.message}</p>
             </div>
             <div className="px-6 py-4 bg-gray-50 flex gap-3 justify-end rounded-b-xl">
-              <button onClick={() => setConfirmDialog({ ...confirmDialog, show: false })} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-medium hover:bg-gray-300 transition">
+              <button disabled={confirming} onClick={() => setConfirmDialog({ ...confirmDialog, show: false })} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-medium hover:bg-gray-300 transition">
                 Cancel
               </button>
               <button
-                onClick={() => { confirmDialog.onConfirm(); setConfirmDialog({ ...confirmDialog, show: false }); }}
+                disabled={confirming}
+                onClick={() => void confirmAction()}
                 className={`px-4 py-2 rounded-lg font-medium transition ${confirmDialog.type === 'danger' ? 'bg-red-600 hover:bg-red-700 text-white' : confirmDialog.type === 'warning' ? 'bg-yellow-600 hover:bg-yellow-700 text-white' : 'bg-blue-600 hover:bg-blue-700 text-white'}`}
               >
-                Confirm
+                {confirming ? <Loading inline label="Updating…" /> : 'Confirm'}
               </button>
             </div>
           </div>
@@ -527,7 +506,7 @@ export default function AdminDashboard() {
                 <p className="text-sm text-gray-600">Welcome, {user.full_name || 'Admin'}</p>
               </div>
             </div>
-            <button onClick={logout} className="flex items-center gap-2 bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-medium transition">
+            <button onClick={signOut} className="flex items-center gap-2 bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-medium transition">
               <LogOut className="w-4 h-4" /> Logout
             </button>
           </div>
@@ -578,12 +557,15 @@ export default function AdminDashboard() {
             </button>
           </div>
 
+          {loading && !properties.length && <Loading label="Loading properties…" />}
+          {!loading && !properties.length && !loadErrors.includes('properties') && <p>No properties yet.</p>}
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
             {properties.map(p => (
               <div key={p.id} className="bg-white rounded-lg shadow-sm overflow-hidden hover:shadow-md transition">
                 {p.image_urls && p.image_urls.length > 0 ? (
                   <div className="h-48 overflow-hidden bg-gray-200">
                     <img 
+                      loading="lazy"
                       src={p.image_urls[0]} 
                       alt={p.title} 
                       className="w-full h-full object-cover"
@@ -640,12 +622,9 @@ export default function AdminDashboard() {
       {activeTab === 'applications' && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <h2 className="text-2xl font-bold text-gray-900 mb-6">Pending Applications</h2>
-          {loading ? (
-            <div className="text-center py-20 text-gray-600">
-              <Loader className="w-8 h-8 animate-spin mx-auto mb-4 text-orange-600" />
-              Loading applications...
-            </div>
-          ) : pendingApplications.length === 0 ? (
+          {loading && applications.length === 0 ? (
+            <Loading label="Loading applications…" />
+          ) : loadErrors.includes('applications') && applications.length === 0 ? null : pendingApplications.length === 0 ? (
             <div className="text-center py-20 bg-white rounded-lg shadow-sm">
               <Clock className="w-16 h-16 text-gray-400 mx-auto mb-4" />
               <p className="text-lg text-gray-600">No pending applications</p>
@@ -766,6 +745,7 @@ export default function AdminDashboard() {
             </select>
           </div>
 
+          {loading && !applications.length && <Loading label="Loading application history…" />}
           {!selectedPropertyForAnalytics ? (
             <div className="bg-white rounded-lg shadow-sm p-12 text-center">
               <BarChart3 className="w-16 h-16 text-gray-400 mx-auto mb-4" />
@@ -1022,10 +1002,10 @@ export default function AdminDashboard() {
               <div className="flex gap-3 pt-4">
                 <button
                   type="submit"
-                  disabled={addForm.images.length === 0}
+                  disabled={savingProperty || addForm.images.length === 0}
                   className="flex-1 bg-orange-600 text-white py-2.5 rounded-lg font-medium hover:bg-orange-700 transition flex items-center justify-center gap-2 disabled:bg-gray-400 disabled:cursor-not-allowed"
                 >
-                  <Plus className="w-5 h-5" /> Add Property
+                  {savingProperty ? <Loading inline label="Adding property…" /> : <><Plus className="w-5 h-5" /> Add Property</>}
                 </button>
                 <button
                   type="button"
@@ -1214,9 +1194,10 @@ export default function AdminDashboard() {
               <div className="flex gap-3 pt-4">
                 <button
                   type="submit"
+                  disabled={savingProperty}
                   className="flex-1 bg-green-600 text-white py-2.5 rounded-lg font-medium hover:bg-green-700 transition flex items-center justify-center gap-2"
                 >
-                  <Save className="w-5 h-5" /> Update Property
+                  {savingProperty ? <Loading inline label="Updating property…" /> : <><Save className="w-5 h-5" /> Update Property</>}
                 </button>
                 <button
                   type="button"
@@ -1245,12 +1226,6 @@ export default function AdminDashboard() {
               </button>
             </div>
 
-            {loadingDocs ? (
-              <div className="p-12 text-center">
-                <Loader className="w-8 h-8 animate-spin mx-auto mb-4 text-orange-600" />
-                <p className="text-gray-600">Loading documents...</p>
-              </div>
-            ) : (
               <div className="p-6 max-h-[calc(90vh-8rem)] overflow-y-auto">
                 {/* Student Info */}
                 <div className="bg-gradient-to-r from-orange-50 to-red-50 rounded-xl p-6 mb-6 border-2 border-orange-200">
@@ -1439,7 +1414,6 @@ export default function AdminDashboard() {
                   )}
                 </div>
               </div>
-            )}
           </div>
         </div>
       )}

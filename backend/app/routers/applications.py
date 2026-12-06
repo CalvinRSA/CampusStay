@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.orm import Session
 from typing import Optional
 from .. import models, database
-from .auth import get_current_user
+from .auth import get_current_student
 from ..core.email_utils import send_application_confirmation_email
 from pydantic import BaseModel
 import boto3
@@ -49,7 +49,7 @@ class ApplicationCreate(BaseModel):
 @router.get("/my-applications")
 def my_applications(
     db: Session = Depends(database.get_db),
-    current_user=Depends(get_current_user)
+    current_user=Depends(get_current_student)
 ):
     """Get all applications for current student - documents come from Student table"""
     applications = db.query(models.Application).filter(
@@ -82,7 +82,7 @@ def my_applications(
 def create_application(
     payload: ApplicationCreate,
     db: Session = Depends(database.get_db),
-    current_user=Depends(get_current_user)
+    current_user=Depends(get_current_student)
 ):
     """Submit a new application"""
     # Check if email is verified
@@ -146,7 +146,7 @@ async def update_application(
     id_copy: Optional[UploadFile] = File(None),
     funding_approved: bool = Form(False),
     db: Session = Depends(database.get_db),
-    current_user=Depends(get_current_user)
+    current_user=Depends(get_current_student)
 ):
     """Update application - stores documents on STUDENT table"""
     # Find application
@@ -228,7 +228,7 @@ async def update_application(
 def delete_my_application(
     app_id: int,
     db: Session = Depends(database.get_db),
-    current_user=Depends(get_current_user)
+    current_user=Depends(get_current_student)
 ):
     """Delete a student's own application (only if pending)"""
     app = db.query(models.Application).filter(

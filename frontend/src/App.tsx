@@ -1,191 +1,101 @@
-// src/App.tsx - FIXED VERSION with URL cleanup
-import type { JSX } from 'react';
-import React, { useEffect, useState, useCallback } from 'react';
-import {
-  HashRouter,
-  Routes,
-  Route,
-  Navigate,
-  useLocation,
-} from 'react-router-dom';
+import { lazy, Suspense, Component, type ReactNode } from 'react';
+import { HashRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import LandingPage from './components/LandingPage';
-import AdminDashboard from './components/AdminDashboard';
-import StudentsDashboard from './components/StudentsDashboard';
-import VerifyEmail from './components/VerifyEmail';
-import ResetPassword from './components/ResetPassword';
+import Loading from './components/Loading';
+import { dashboardPath, logout, restoreSession, useSession, type Role } from './utils/auth';
 
-interface User {
-  role: 'admin' | 'student';
+const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
+const StudentsDashboard = lazy(() => import('./components/StudentsDashboard'));
+const VerifyEmail = lazy(() => import('./components/VerifyEmail'));
+const ResetPassword = lazy(() => import('./components/ResetPassword'));
+
+function PageLoading({ label }: { label: string }) {
+  return <main className="grid min-h-screen place-items-center bg-orange-50"><Loading label={label} /></main>;
 }
 
-interface AuthState {
-  user: User | null;
-  token: string | null;
-  ready: boolean;
-}
-
-const App: React.FC = () => {
-  const [auth, setAuth] = useState<AuthState>({
-    user: null,
-    token: null,
-    ready: false,
-  });
-
-  // ✅ ADDED: Clean up index.html from URL automatically
-  useEffect(() => {
-    const cleanUrl = () => {
-      const currentPath = window.location.pathname;
-      const currentHash = window.location.hash;
-      
-      if (currentPath.includes('index.html')) {
-        const cleanPath = currentPath.replace('/index.html', '');
-        const newUrl = `${window.location.origin}${cleanPath}${currentHash}`;
-        window.history.replaceState(null, '', newUrl);
-      }
-    };
-
-    // Clean on mount
-    cleanUrl();
-
-    // Clean whenever hash changes
-    window.addEventListener('hashchange', cleanUrl);
-    
-    return () => {
-      window.removeEventListener('hashchange', cleanUrl);
-    };
-  }, []);
-
-  const loadAuth = useCallback((): AuthState => {
-    try {
-      const userJson = localStorage.getItem('user');
-      const token = localStorage.getItem('access_token');
-
-      const user: User | null = userJson ? JSON.parse(userJson) : null;
-
-      if (user && !token) {
-        localStorage.removeItem('user');
-        return { user: null, token: null, ready: true };
-      }
-      if (!user && token) {
-        localStorage.removeItem('access_token');
-        return { user: null, token: null, ready: true };
-      }
-
-      return { user, token, ready: true };
-    } catch (error) {
-      console.error('Failed to parse auth data:', error);
-      localStorage.removeItem('user');
-      localStorage.removeItem('access_token');
-      return { user: null, token: null, ready: true };
-    }
-  }, []);
-
-  useEffect(() => {
-    // Initial load
-    setAuth(loadAuth());
-
-    // Listen for auth changes (from login/logout)
-    const handleAuthChange = () => {
-      setAuth(loadAuth());
-    };
-
-    // Listen for storage changes from other tabs
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'access_token' || e.key === 'user') {
-        setAuth(loadAuth());
-      }
-    };
-
-    window.addEventListener('auth-change', handleAuthChange);
-    window.addEventListener('storage', handleStorageChange);
-
-    return () => {
-      window.removeEventListener('auth-change', handleAuthChange);
-      window.removeEventListener('storage', handleStorageChange);
-    };
-  }, [loadAuth]);
-
-  if (!auth.ready) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-orange-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading...</p>
-        </div>
+function SessionUnavailable() {
+  return (
+    <main className="grid min-h-screen place-content-center gap-4 bg-orange-50 p-6 text-center">
+      <p role="alert">CampusStay could not check your session. Check your connection and try again.</p>
+      <div className="flex justify-center gap-4">
+        <button className="rounded bg-orange-700 px-4 py-2 text-white" onClick={() => void restoreSession()}>Retry</button>
+        <button className="rounded border border-orange-700 px-4 py-2 text-orange-800" onClick={logout}>Clear session</button>
       </div>
+    </main>
+  );
+}
+
+function ProtectedRoute({ role }: { role: Role }) {
+  const session = useSession();
+  const { pathname, search } = useLocation();
+  if (session.status === 'checking') return <PageLoading label="Checking your session…" />;
+  if (session.status === 'unavailable') return <SessionUnavailable />;
+  if (session.status === 'signed-out') {
+    return <Navigate to="/" replace state={{ from: pathname + search, message: session.message || 'Sign in to continue.' }} />;
+  }
+  if (session.user.role !== role) {
+    return (
+      <main className="grid min-h-screen place-content-center gap-4 bg-orange-50 p-6 text-center">
+        <p role="alert">Your account does not have access to this dashboard.</p>
+        <Link to={dashboardPath(session.user.role)} replace className="font-semibold text-orange-800 underline">
+          Go to your dashboard
+        </Link>
+      </main>
     );
   }
+  const Dashboard = role === 'admin' ? AdminDashboard : StudentsDashboard;
+  return <Dashboard key={session.user.email} token={session.token} user={session.user} />;
+}
 
-  const { user, token } = auth;
+function HomeRoute() {
+  const session = useSession();
+  const { state } = useLocation();
+  if (session.status === 'checking') return <PageLoading label="Checking your session…" />;
+  if (session.status === 'unavailable') return <SessionUnavailable />;
+  if (session.status === 'signed-in') return <Navigate to={dashboardPath(session.user.role, state?.from)} replace />;
+  return (
+    <LandingPage
+      signInRequested={Boolean(state?.from || state?.signIn)}
+      sessionMessage={session.message || state?.message}
+    />
+  );
+}
 
-  // Protected Route Component
-  const ProtectedRoute: React.FC<{
-    children: JSX.Element;
-    role: 'admin' | 'student';
-  }> = ({ children, role }) => {
-    const location = useLocation();
+class PageErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
 
-    if (!user || !token) {
-      return <Navigate to="/" replace state={{ from: location }} />;
-    }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
 
-    if (user.role !== role) {
-      // Redirect to correct dashboard if wrong role
-      const correctPath = user.role === 'admin' ? '/admin/dashboard' : '/student/dashboard';
-      return <Navigate to={correctPath} replace />;
-    }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="grid min-h-screen place-content-center gap-4 bg-orange-50 p-6 text-center">
+        <p role="alert">CampusStay could not load this page.</p>
+        <button className="rounded bg-orange-700 px-4 py-2 text-white" onClick={() => window.location.reload()}>
+          Reload page
+        </button>
+      </main>
+    );
+  }
+}
 
-    return children;
-  };
-
+export default function App() {
   return (
     <HashRouter>
-      <Routes>
-        {/* ✅ CRITICAL: Public routes MUST come first and be explicit */}
-        {/* These routes are accessible without authentication */}
-        <Route path="/verify-email" element={<VerifyEmail />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
-
-        {/* Protected Student Dashboard */}
-        <Route
-          path="/student/dashboard"
-          element={
-            <ProtectedRoute role="student">
-              <StudentsDashboard />
-            </ProtectedRoute>
-          }
-        />
-
-        {/* Protected Admin Dashboard */}
-        <Route
-          path="/admin/dashboard"
-          element={
-            <ProtectedRoute role="admin">
-              <AdminDashboard />
-            </ProtectedRoute>
-          }
-        />
-
-        {/* Home route - Smart redirect based on auth status */}
-        <Route
-          path="/"
-          element={
-            user && token ? (
-              <Navigate 
-                to={user.role === 'admin' ? '/admin/dashboard' : '/student/dashboard'} 
-                replace 
-              />
-            ) : (
-              <LandingPage />
-            )
-          }
-        />
-
-        {/* Catch-all - Only redirect to home for truly unknown routes */}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <PageErrorBoundary>
+        <Suspense fallback={<PageLoading label="Loading page…" />}>
+          <Routes>
+            <Route path="/verify-email" element={<VerifyEmail />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/student/dashboard" element={<ProtectedRoute role="student" />} />
+            <Route path="/admin/dashboard" element={<ProtectedRoute role="admin" />} />
+            <Route path="/" element={<HomeRoute />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+      </PageErrorBoundary>
     </HashRouter>
   );
-};
-
-export default App;
+}

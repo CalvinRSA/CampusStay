@@ -84,11 +84,11 @@ def send_verification_email(student_email: str, student_name: str, verification_
                 <p>To complete your registration and start applying for accommodation, please verify your email address by clicking the button below:</p>
                 
                 <p style="text-align: center;">
-                    <a href="{verification_link}" class="button" style="color: white;">Verify My Email</a>
+                    <a href="{verification_link}" class="button" style="color: white;">Verify and sign in</a>
                 </p>
                 
                 <div class="alert">
-                    <p style="margin: 0;"><strong>⚠️ Important:</strong> This verification link will expire in 24 hours. You must verify your email before you can apply for accommodation.</p>
+                    <p style="margin: 0;"><strong>⚠️ Important:</strong> This verification link will expire in 30 minutes. Open the link and choose “Verify and sign in” before applying for accommodation.</p>
                 </div>
                 
                 <p style="margin-top: 20px;">If the button doesn't work, copy and paste this link into your browser:</p>
@@ -123,7 +123,7 @@ def send_verification_email(student_email: str, student_name: str, verification_
     Please verify your email address by clicking this link:
     {verification_link}
     
-    This link will expire in 24 hours.
+    This link will expire in 30 minutes.
     
     CampusStay - Tshwane University of Technology
     """
