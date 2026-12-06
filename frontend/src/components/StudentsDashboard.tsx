@@ -1,5 +1,10 @@
-import { API_BASE } from '../utils/api';
-import { useState, useEffect, type FormEvent } from 'react';
+import { apiRequest, fetcher } from '../utils/api';
+import { logout, type SessionUser } from '../utils/auth';
+import { useNavigate } from 'react-router-dom';
+import Loading from './Loading';
+import PasswordInput from './PasswordInput';
+import DashboardLoadError from './DashboardLoadError';
+import { useState, useEffect, useCallback, useMemo, useRef, type FormEvent } from 'react';
 import {
   Home,
   Search,
@@ -26,7 +31,6 @@ import {
   Upload,
   File,
   AlertCircle,
-  Loader,
   Maximize2,
 } from 'lucide-react';
 
@@ -78,16 +82,25 @@ const CAMPUSES = [
   'Garankuwa Campus',
 ];
 
-export default function StudentsDashboard() {
-  // ✅ ALL HOOKS FIRST - Before any returns!
-  const [authReady, setAuthReady] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<any>(null);
+export default function StudentsDashboard({ token, user }: { token: string; user: SessionUser }) {
+  const navigate = useNavigate();
   const [properties, setProperties] = useState<Property[]>([]);
-  const [filteredProperties, setFilteredProperties] = useState<Property[]>([]);
-  const [favorites, setFavorites] = useState<number[]>([]);
+  const [favorites, setFavorites] = useState<number[]>(() => {
+    try {
+      const items = JSON.parse(localStorage.getItem('favorites') ?? '[]');
+      return Array.isArray(items) ? items.filter((item): item is number => typeof item === 'number') : [];
+    } catch {
+      return [];
+    }
+  });
   const [applications, setApplications] = useState<Application[]>([]);
-  const [profile, setProfile] = useState<StudentProfile | null>(null);
+  const [profile, setProfile] = useState<StudentProfile>({
+    full_name: user.full_name,
+    email: user.email,
+    phone_number: user.phone_number ?? '',
+    student_number: user.student_number ?? '',
+    campus: user.campus ?? '',
+  });
   const [activeTab, setActiveTab] = useState<'browse' | 'favorites' | 'applications' | 'profile'>('browse');
   const [showFilters, setShowFilters] = useState(false);
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
@@ -98,7 +111,9 @@ export default function StudentsDashboard() {
   const [editingApplication, setEditingApplication] = useState<Application | null>(null);
   const [editingProfile, setEditingProfile] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadErrors, setLoadErrors] = useState<string[]>([]);
+  const loadController = useRef<AbortController | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [fullscreenImage, setFullscreenImage] = useState(false);
 
@@ -118,96 +133,60 @@ export default function StudentsDashboard() {
   });
 
   const [editProfileForm, setEditProfileForm] = useState({
-    phone_number: '',
-    student_number: '',
+    phone_number: profile.phone_number,
+    student_number: profile.student_number,
     current_password: '',
     new_password: '',
     confirm_password: '',
   });
 
-  const API = `${API_BASE}/students`;
+  const API = '/students';
 
+  const notificationId = useRef(0);
   const showNotification = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
-    const id = Date.now();
+    const id = ++notificationId.current;
     setNotifications((prev) => [...prev, { id, type, message }]);
     setTimeout(() => {
       setNotifications((prev) => prev.filter((n) => n.id !== id));
     }, 5000);
   };
 
-  const fetchWithAuth = async (input: string, init?: RequestInit) => {
-    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    if (!(init?.body instanceof FormData)) headers['Content-Type'] = 'application/json';
-    
-    return fetch(input, { ...init, headers });
-};
+  const fetchWithAuth = (endpoint: string, options?: RequestInit) => apiRequest(endpoint, options, token);
 
-  const loadData = async () => {
-  setLoading(true);
-  try {
-    const [propsRes, appsRes, profRes] = await Promise.all([
-      fetchWithAuth(`${API}/properties`),
-      fetchWithAuth(`${API}/applications/my-applications`),
-      fetchWithAuth(`${API_BASE}/auth/me`), // ✅ Use /auth/me directly
+  const loadData = useCallback(async () => {
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
+    const { signal } = controller;
+    const [listingResult, applicationResult] = await Promise.allSettled([
+      fetcher<Property[]>('/students/properties', { signal }),
+      fetcher<Application[]>('/students/applications/my-applications', { signal }, token),
     ]);
+    if (signal.aborted) return;
+    const errors: string[] = [];
+    if (listingResult.status === 'fulfilled') setProperties(listingResult.value);
+    else errors.push('listings');
+    if (applicationResult.status === 'fulfilled') setApplications(applicationResult.value);
+    else errors.push('applications');
+    setLoadErrors(errors);
+    setLoading(false);
+  }, [token]);
 
-      if (propsRes.ok) {
-        const props = await propsRes.json();
-        setProperties(props);
-        setFilteredProperties(props);
-      }
-      if (appsRes.ok) setApplications(await appsRes.json());
-      if (profRes.ok) {
-        const prof = await profRes.json();
-        setProfile(prof);
-        setEditProfileForm({
-          phone_number: prof.phone_number || '',
-          student_number: prof.student_number || '',
-          current_password: '',
-          new_password: '',
-          confirm_password: '',
-        });
-      }
-    } catch (err: any) {
-      showNotification('error', err.message || 'Failed to load data');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Check auth on mount
   useEffect(() => {
-    const checkAuth = () => {
-      const storedToken = localStorage.getItem('access_token');
-      const userJson = localStorage.getItem('user');
-      const storedUser = userJson ? JSON.parse(userJson) : null;
-      
-      
-      setToken(storedToken);
-      setUser(storedUser);
-      setAuthReady(true);
+    let active = true;
+    queueMicrotask(() => { if (active) void loadData(); });
+    return () => {
+      active = false;
+      loadController.current?.abort();
     };
+  }, [loadData]);
 
-    checkAuth();
-    window.addEventListener('auth-change', checkAuth);
-    return () => window.removeEventListener('auth-change', checkAuth);
-  }, []);
+  function refreshData() {
+    setLoading(true);
+    void loadData();
+  }
 
-  // Load data when authenticated
-  useEffect(() => {
-    if (authReady && token && user?.role === 'student') {
-      loadData();
-    }
-  }, [authReady, token, user]);
-
-  // Load favorites from localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem('favorites');
-    if (saved) setFavorites(JSON.parse(saved));
-  }, []);
-
-  // Apply filters
-  useEffect(() => {
+  const filteredProperties = useMemo(() => {
     let list = [...properties];
 
     if (filters.searchQuery) {
@@ -234,38 +213,8 @@ export default function StudentsDashboard() {
     if (filters.maxSpace) list = list.filter((p) => p.space_per_student <= +filters.maxSpace);
     if (filters.availableOnly) list = list.filter((p) => p.available_flats > 0);
 
-    setFilteredProperties(list);
+    return list;
   }, [filters, properties]);
-
-  // ✅ NOW conditional returns are AFTER all hooks
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-orange-600 mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!token || !user || user.role !== 'student') {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100">
-        <div className="text-center">
-          <User className="w-16 h-16 text-orange-600 mx-auto mb-4" />
-          <h2 className="text-2xl font-bold text-gray-800 mb-2">Access Restricted</h2>
-          <p className="text-gray-600 mb-6">This page is for students only.</p>
-          <a
-            href="/"
-            className="inline-flex items-center gap-2 bg-orange-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-orange-700 transition"
-          >
-            <Home className="w-5 h-5" /> Back to Home
-          </a>
-        </div>
-      </div>
-    );
-  }
 
   const toggleFavorite = (id: number) => {
     const newFavs = favorites.includes(id)
@@ -298,7 +247,7 @@ export default function StudentsDashboard() {
         setShowApplyModal(false);
         setSelectedProperty(null);
         setApplicationNotes('');
-        loadData();
+        refreshData();
       } else {
         const err = await res.json();
         showNotification('error', err.detail || 'Failed to submit application');
@@ -321,11 +270,10 @@ export default function StudentsDashboard() {
 
     setSubmitting(true);
     try {
-      const res = await fetch(
+      const res = await fetchWithAuth(
         `${API}/applications/my-applications/${editingApplication.id}`,
         {
           method: 'PUT',
-          headers: { Authorization: `Bearer ${token}` },
           body: formData,
         }
       );
@@ -334,7 +282,7 @@ export default function StudentsDashboard() {
         showNotification('success', 'Application updated successfully!');
         setEditingApplication(null);
         setEditAppForm({ por: null, idCopy: null, fundingApproved: false });
-        loadData();
+        refreshData();
       } else {
         const err = await res.json();
         showNotification('error', err.detail || 'Failed to update application');
@@ -369,21 +317,23 @@ export default function StudentsDashboard() {
         payload.new_password = editProfileForm.new_password;
       }
 
-      const res = await fetchWithAuth(`${API_BASE}/auth/update-profile`, {
+      const res = await fetchWithAuth('/auth/update-profile', {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
 
       if (res.ok) {
-        showNotification('success', 'Profile updated successfully!');
-        setEditingProfile(false);
+        const updated: StudentProfile = await res.json();
+        setProfile(updated);
         setEditProfileForm({
-          ...editProfileForm,
+          phone_number: updated.phone_number,
+          student_number: updated.student_number,
           current_password: '',
           new_password: '',
           confirm_password: '',
         });
-        loadData();
+        setEditingProfile(false);
+        showNotification('success', 'Profile updated successfully!');
       } else {
         const err = await res.json();
         showNotification('error', err.detail || 'Failed to update profile');
@@ -395,11 +345,10 @@ export default function StudentsDashboard() {
     }
   };
 
-  const logout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('user');
-    window.location.href = '/';
-  };
+  function signOut() {
+    logout();
+    navigate('/', { replace: true });
+  }
 
   const getStatusBadge = (status: string) => {
     const config: any = {
@@ -469,6 +418,10 @@ export default function StudentsDashboard() {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      <div className="mx-auto max-w-7xl px-4">
+        <DashboardLoadError sections={loadErrors} retry={refreshData} />
+        {loading && properties.length > 0 && <Loading inline label="Refreshing dashboard…" />}
+      </div>
       {/* Notifications */}
       <div className="fixed top-4 right-4 z-50 space-y-2" style={{ maxWidth: '400px' }}>
         {notifications.map((notif) => (
@@ -524,7 +477,7 @@ export default function StudentsDashboard() {
                 </button>
               ))}
               <button
-                onClick={logout}
+                onClick={signOut}
                 className="flex items-center gap-2 bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-medium text-sm transition"
               >
                 <LogOut className="w-4 h-4" /> Logout
@@ -533,6 +486,8 @@ export default function StudentsDashboard() {
 
             {/* Mobile Menu Button */}
             <button
+              aria-label="Toggle navigation"
+              aria-expanded={mobileMenu}
               onClick={() => setMobileMenu(!mobileMenu)}
               className="md:hidden text-gray-700"
             >
@@ -560,7 +515,7 @@ export default function StudentsDashboard() {
                 </button>
               ))}
               <button
-                onClick={logout}
+                onClick={signOut}
                 className="block w-full text-left px-4 py-2 rounded-lg font-medium text-red-600 hover:bg-red-50"
               >
                 Logout
@@ -734,12 +689,9 @@ export default function StudentsDashboard() {
               </h2>
             </div>
 
-            {loading ? (
-              <div className="text-center py-20 text-gray-600">
-                <Loader className="w-8 h-8 animate-spin mx-auto mb-4 text-orange-600" />
-                Loading properties...
-              </div>
-            ) : filteredProperties.length === 0 ? (
+            {loading && properties.length === 0 ? (
+              <Loading label="Loading properties…" />
+            ) : loadErrors.includes('listings') && properties.length === 0 ? null : filteredProperties.length === 0 ? (
               <div className="bg-white rounded-lg shadow-sm p-12 text-center">
                 <Building2 className="w-16 h-16 text-gray-300 mx-auto mb-4" />
                 <h3 className="text-xl font-bold text-gray-800 mb-2">No Properties Found</h3>
@@ -773,6 +725,7 @@ export default function StudentsDashboard() {
                       {property.image_urls && property.image_urls.length > 0 ? (
                         <div className="relative h-48 overflow-hidden">
                           <img
+                            loading="lazy"
                             src={property.image_urls[0]}
                             alt={property.title}
                             className="w-full h-48 object-cover"
@@ -893,7 +846,8 @@ export default function StudentsDashboard() {
 
                       {property.image_urls && property.image_urls.length > 0 ? (
                         <img
-                          src={property.image_urls[0]}
+                          loading="lazy"
+                            src={property.image_urls[0]}
                           alt={property.title}
                           className="w-full h-48 object-cover"
                           onError={(e) => {
@@ -928,12 +882,9 @@ export default function StudentsDashboard() {
         {activeTab === 'applications' && (
           <div>
             <h2 className="text-2xl font-bold text-gray-900 mb-6">My Applications</h2>
-            {loading ? (
-              <div className="text-center py-20 text-gray-600">
-                <Loader className="w-8 h-8 animate-spin mx-auto mb-4 text-orange-600" />
-                Loading applications...
-              </div>
-            ) : applications.length === 0 ? (
+            {loading && applications.length === 0 ? (
+              <Loading label="Loading applications…" />
+            ) : loadErrors.includes('applications') && applications.length === 0 ? null : applications.length === 0 ? (
               <div className="bg-white rounded-lg shadow-sm p-12 text-center">
                 <FileText className="w-16 h-16 text-gray-300 mx-auto mb-4" />
                 <h3 className="text-xl font-bold text-gray-800 mb-2">No Applications Yet</h3>
@@ -1142,12 +1093,10 @@ export default function StudentsDashboard() {
                     </h3>
 
                     <div className="space-y-4">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Current Password
-                        </label>
-                        <input
-                          type="password"
+                      <PasswordInput
+                          label="Current Password"
+                          name="current_password"
+                          autoComplete="current-password"
                           value={editProfileForm.current_password}
                           onChange={(e) =>
                             setEditProfileForm({
@@ -1158,14 +1107,11 @@ export default function StudentsDashboard() {
                           className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-none"
                           placeholder="Leave blank to keep current password"
                         />
-                      </div>
 
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          New Password
-                        </label>
-                        <input
-                          type="password"
+                      <PasswordInput
+                          label="New Password"
+                          name="new_password"
+                          autoComplete="new-password"
                           value={editProfileForm.new_password}
                           onChange={(e) =>
                             setEditProfileForm({
@@ -1176,14 +1122,11 @@ export default function StudentsDashboard() {
                           className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-none"
                           placeholder="Enter new password"
                         />
-                      </div>
 
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Confirm New Password
-                        </label>
-                        <input
-                          type="password"
+                      <PasswordInput
+                          label="Confirm New Password"
+                          name="confirm_password"
+                          autoComplete="new-password"
                           value={editProfileForm.confirm_password}
                           onChange={(e) =>
                             setEditProfileForm({
@@ -1194,7 +1137,6 @@ export default function StudentsDashboard() {
                           className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-none"
                           placeholder="Confirm new password"
                         />
-                      </div>
                     </div>
                   </div>
 
@@ -1204,7 +1146,7 @@ export default function StudentsDashboard() {
                       disabled={submitting}
                       className="flex-1 bg-green-600 text-white py-3 rounded-lg font-semibold hover:bg-green-700 transition flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                      <Save className="w-5 h-5" /> {submitting ? 'Saving...' : 'Save Changes'}
+                      {submitting ? <Loading inline label="Saving profile…" /> : <><Save className="w-5 h-5" /> Save Changes</>}
                     </button>
                     <button
                       type="button"
@@ -1451,7 +1393,7 @@ export default function StudentsDashboard() {
                         disabled={submitting}
                         className="flex-1 bg-green-600 text-white py-3 rounded-lg font-semibold hover:bg-green-700 transition disabled:opacity-50"
                       >
-                        {submitting ? 'Submitting...' : 'Submit Application'}
+                        {submitting ? <Loading inline label="Submitting application…" /> : 'Submit Application'}
                       </button>
                       <button
                         type="button"
@@ -1605,7 +1547,7 @@ export default function StudentsDashboard() {
                   disabled={submitting}
                   className="flex-1 bg-green-600 text-white py-3 rounded-lg font-semibold hover:bg-green-700 transition disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  <Save className="w-5 h-5" /> {submitting ? 'Updating...' : 'Update Application'}
+                  {submitting ? <Loading inline label="Updating application…" /> : <><Save className="w-5 h-5" /> Update Application</>}
                 </button>
                 <button
                   type="button"

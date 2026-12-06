@@ -28,6 +28,7 @@ npm run dev
 
 Open `http://localhost:5173`. The dev server proxies `/api` to the API on port 8000. FastAPI documentation is at `http://127.0.0.1:8000/docs`.
 
+- [Email verification, public metrics and performance](docs/phase-2.md)
 - [Architecture and data flow](docs/architecture.md)
 - [Local setup, contribution and checks](docs/development.md)
 - [Render deployment, smoke checks and rollback](docs/deployment.md)

@@ -31,6 +31,8 @@ app.add_middleware(
 async def add_security_headers(request, call_next):
     response = await call_next(request)
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.url.path.startswith("/auth/") or "authorization" in request.headers:
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -43,8 +45,9 @@ async def startup_event():
 
 
 # ── 5. Include Routers ───────────────────────────────
-from .routers import auth, admin, students, property, applications
+from .routers import auth, admin, students, property, applications, metrics
 
+app.include_router(metrics.router)
 app.include_router(auth.router)              # /auth/login, /auth/register, /auth/verify-email, /auth/reset-password
 app.include_router(admin.router)             # /admin/stats, /admin/applications
 app.include_router(property.router, prefix="/students")  # /students/properties

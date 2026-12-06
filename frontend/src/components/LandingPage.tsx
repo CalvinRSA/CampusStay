@@ -1,10 +1,14 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import Loading from './Loading';
+import PasswordInput from './PasswordInput';
+import LandingMetrics from './LandingMetrics';
 import { Home, Shield, Clock, MapPin, Users, ChevronRight, Menu, X, Mail } from 'lucide-react';
 import { login, registerStudent } from '../utils/auth';
 import { fetcher } from '../utils/api';
 
-export default function LandingPage() {
-  const [showLogin, setShowLogin] = useState(false);
+export default function LandingPage({ signInRequested, sessionMessage }: { signInRequested: boolean; sessionMessage?: string }) {
+  const [showLogin, setShowLogin] = useState(signInRequested);
   const [showSignup, setShowSignup] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -40,12 +44,8 @@ export default function LandingPage() {
 
     try {
       await login({ email: loginData.email, password: loginData.password });
-      showNotification('Login successful!', 'success');
-      setShowLogin(false);
-    } catch (err: any) {
-      console.error('Login error:', err);
-      setLoginError(err.message || "Incorrect email or password");
-      showNotification(err.message || "Incorrect email or password", 'error');
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Could not sign in. Please try again.');
     } finally {
       setLoginLoading(false);
     }
@@ -68,8 +68,8 @@ export default function LandingPage() {
       );
       setShowForgotPassword(false);
       setForgotPasswordEmail('');
-    } catch (err: any) {
-      showNotification(err.message || 'Failed to send reset email', 'error');
+    } catch (err) {
+      showNotification(err instanceof Error ? err.message : 'Failed to send reset email', 'error');
     } finally {
       setForgotPasswordLoading(false);
     }
@@ -94,8 +94,8 @@ export default function LandingPage() {
         full_name: '', email: '', phone_number: '',
         student_number: '', campus: '', password: ''
       });
-    } catch (err: any) {
-      showNotification(err.message || "Registration failed", 'error');
+    } catch (err) {
+      showNotification(err instanceof Error ? err.message : "Registration failed", 'error');
     } finally {
       setSignupLoading(false);
     }
@@ -105,7 +105,7 @@ export default function LandingPage() {
     <div className="min-h-screen bg-white">
       {/* Notification Toast */}
       {notification && (
-        <div className={`fixed top-4 right-4 z-[60] px-6 py-4 rounded-lg shadow-lg transform transition-all duration-300 ${
+        <div role={notification.type === 'error' ? 'alert' : 'status'} className={`fixed top-4 right-4 z-[60] px-6 py-4 rounded-lg shadow-lg transform transition-all duration-300 ${
           notification.type === 'success' ? 'bg-green-500' : 'bg-red-500'
         } text-white font-medium max-w-md`}>
           {notification.message}
@@ -118,7 +118,7 @@ export default function LandingPage() {
           <div className="flex justify-between items-center h-16">
             <div className="flex items-center space-x-2">
               <div className="w-10 h-10 bg-gradient-to-br from-orange-500 to-red-600 rounded-lg flex items-center justify-center">
-                <Home className="w-6 h-6 text-white" />
+                <img src="/campusstay.svg" alt="" className="h-full w-full" />
               </div>
               <span className="text-2xl font-bold bg-gradient-to-r from-orange-600 to-red-700 bg-clip-text text-transparent">
                 CampusStay
@@ -190,20 +190,7 @@ export default function LandingPage() {
                   Learn More
                 </button>
               </div>
-              <div className="flex items-center space-x-8 pt-4">
-                <div>
-                  <div className="text-3xl font-bold text-gray-900">500+</div>
-                  <div className="text-gray-600">Listings</div>
-                </div>
-                <div>
-                  <div className="text-3xl font-bold text-gray-900">2,000+</div>
-                  <div className="text-gray-600">Happy Students</div>
-                </div>
-                <div>
-                  <div className="text-3xl font-bold text-gray-900">98%</div>
-                  <div className="text-gray-600">Satisfaction</div>
-                </div>
-              </div>
+              <LandingMetrics />
             </div>
             <div className="relative">
               <div className="bg-gradient-to-br from-orange-400 to-red-600 rounded-3xl p-8 shadow-2xl transform rotate-3 hover:rotate-0 transition duration-500">
@@ -302,7 +289,7 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto text-center">
           <div className="flex items-center justify-center space-x-2 mb-4">
             <div className="w-10 h-10 bg-gradient-to-br from-orange-500 to-red-600 rounded-lg flex items-center justify-center">
-              <Home className="w-6 h-6 text-white" />
+              <img src="/campusstay.svg" alt="" className="h-full w-full" />
             </div>
             <span className="text-2xl font-bold">CampusStay</span>
           </div>
@@ -350,8 +337,9 @@ export default function LandingPage() {
       {/* Login Modal */}
       {showLogin && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-8 relative">
+          <div role="dialog" aria-modal="true" aria-labelledby="sign-in-title" className="bg-white rounded-2xl max-w-md w-full p-6 sm:p-8 relative max-h-[90dvh] overflow-y-auto">
             <button
+              aria-label="Close sign in"
               onClick={() => setShowLogin(false)}
               className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
             >
@@ -359,17 +347,21 @@ export default function LandingPage() {
             </button>
 
             <div className="text-center mb-8">
-              <h2 className="text-3xl font-bold text-gray-900 mb-2">Welcome Back</h2>
+              <h2 id="sign-in-title" className="text-3xl font-bold text-gray-900 mb-2">Welcome Back</h2>
               <p className="text-gray-600">Log in to your CampusStay account</p>
             </div>
 
-            <div className="space-y-4">
+            {sessionMessage && <p role="status" className="mb-4 rounded bg-orange-50 p-3 text-orange-900">{sessionMessage}</p>}
+            <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor="login-email" className="block text-sm font-medium text-gray-700 mb-2">
                   Official Email/TUT Email
                 </label>
                 <input
                   type="email"
+                  id="login-email"
+                  name="username"
+                  autoComplete="username"
                   value={loginData.email}
                   onChange={(e) =>
                     setLoginData({ ...loginData, email: e.target.value })
@@ -381,33 +373,23 @@ export default function LandingPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Password
-                </label>
-                <input
-                  type="password"
-                  value={loginData.password}
-                  onChange={(e) =>
-                    setLoginData({ ...loginData, password: e.target.value })
-                  }
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 outline-none"
-                  placeholder="Enter your password"
-                  required
-                  disabled={loginLoading}
-                />
-              </div>
+              <PasswordInput
+                label="Password"
+                name="password"
+                autoComplete="current-password"
+                value={loginData.password}
+                onChange={e => setLoginData({ ...loginData, password: e.target.value })}
+                required
+                disabled={loginLoading}
+              />
 
               {loginError && (
-                <p className="text-red-600 text-sm text-center">{loginError}</p>
+                <p role="alert" className="text-red-600 text-sm text-center">{loginError}</p>
               )}
 
               <div className="flex items-center justify-between text-sm">
-                <label className="flex items-center">
-                  <input type="checkbox" className="mr-2" disabled={loginLoading} />
-                  <span className="text-gray-600">Remember me</span>
-                </label>
-                <button 
+                <Link to="/verify-email?resend=1" className="text-orange-800 hover:underline">Resend verification</Link>
+                <button type="button"
                   onClick={() => {
                     setShowLogin(false);
                     setShowForgotPassword(true);
@@ -419,23 +401,17 @@ export default function LandingPage() {
               </div>
 
               <button
-                onClick={handleLogin}
+                type="submit"
                 disabled={loginLoading}
                 className="w-full bg-gradient-to-r from-orange-500 to-red-600 text-white py-3 rounded-lg font-semibold hover:shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
               >
                 {loginLoading ? (
-                  <>
-                    <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                    </svg>
-                    Logging in...
-                  </>
+                  <Loading inline label="Logging in…" />
                 ) : (
                   'Log In'
                 )}
               </button>
-            </div>
+            </form>
 
             <p className="text-center text-gray-600 mt-6">
               Don't have an account?{' '}
@@ -495,13 +471,7 @@ export default function LandingPage() {
                 className="w-full bg-gradient-to-r from-orange-500 to-red-600 text-white py-3 rounded-lg font-semibold hover:shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
               >
                 {forgotPasswordLoading ? (
-                  <>
-                    <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                    </svg>
-                    Sending...
-                  </>
+                  <Loading inline label="Sending…" />
                 ) : (
                   'Send Reset Link'
                 )}
@@ -528,7 +498,7 @@ export default function LandingPage() {
       {/* Signup Modal - Role-Based */}
       {showSignup && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full p-8 relative my-8">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 sm:p-8 relative max-h-[90dvh] overflow-y-auto">
             <button
               onClick={() => {
                 setShowSignup(false);
@@ -568,7 +538,7 @@ export default function LandingPage() {
               </div>
             ) : signupRole === 'student' ? (
               /* Student Signup Form */
-              <div className="space-y-4">
+              <form onSubmit={handleStudentSignup} className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Full Name</label>
                   <input
@@ -586,6 +556,8 @@ export default function LandingPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-2">Official Email/TUT Email</label>
                   <input
                     type="email"
+                    name="email"
+                    autoComplete="username"
                     value={studentData.email}
                     onChange={(e) => setStudentData({ ...studentData, email: e.target.value })}
                     className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 outline-none"
@@ -646,37 +618,29 @@ export default function LandingPage() {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Password</label>
-                  <input
-                    type="password"
-                    value={studentData.password}
-                    onChange={(e) => setStudentData({ ...studentData, password: e.target.value })}
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 outline-none"
-                    placeholder="Create a strong password"
-                    required
-                    disabled={signupLoading}
-                  />
-                </div>
+                <PasswordInput
+                  label="Password"
+                  name="password"
+                  autoComplete="new-password"
+                  value={studentData.password}
+                  onChange={e => setStudentData({ ...studentData, password: e.target.value })}
+                  required
+                  minLength={6}
+                  disabled={signupLoading}
+                />
 
-                <div className="flex items-start">
+                <label className="flex items-start">
                   <input type="checkbox" className="mt-1 mr-2" required disabled={signupLoading} />
                   <span className="text-sm text-gray-600">I agree to the Terms of Service and Privacy Policy</span>
-                </div>
+                </label>
 
                 <button
-                  onClick={handleStudentSignup}
+                  type="submit"
                   disabled={signupLoading}
                   className="w-full bg-gradient-to-r from-orange-500 to-red-600 text-white py-3 rounded-lg font-semibold hover:shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
                 >
                   {signupLoading ? (
-                    <>
-                      <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                      </svg>
-                      Creating Account...
-                    </>
+                    <Loading inline label="Creating Account…" />
                   ) : (
                     'Create Student Account'
                   )}
@@ -690,7 +654,7 @@ export default function LandingPage() {
                 >
                   Back
                 </button>
-              </div>
+              </form>
             ) : (
               /* Admin Signup (Invite Only) */
               <div className="text-center py-8">

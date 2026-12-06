@@ -1,12 +1,15 @@
 # app/routers/auth.py - COMPLETE WORKING VERSION
-import os
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+import os
+import secrets
+from hashlib import sha256
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 from jose import JWTError, jwt
 from datetime import timedelta, datetime, timezone
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
 
 from .. import models, schemas, database
 from ..core.security import create_access_token, verify_password, hash_password
@@ -27,6 +30,48 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
 
 
 # ── Pydantic Models ─────
+VERIFICATION_TTL = timedelta(minutes=30)
+RESEND_COOLDOWN = timedelta(minutes=1)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=255)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+
+def verification_digest(token: str) -> str:
+    return sha256(token.encode("utf-8")).hexdigest()
+
+
+def deliver_verification_email(email: str, name: str, token: str) -> None:
+    try:
+        send_verification_email(email, name, token)
+    except Exception as exc:
+        logger.warning("Verification email failed (%s)", type(exc).__name__)
+
+
+def student_session(student: models.Student) -> dict:
+    access_token = create_access_token(
+        data={"sub": student.email, "role": "student", "student_id": student.id},
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+    )
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "role": "student",
+        "email": student.email,
+        "full_name": student.full_name,
+        "student_id": student.id,
+        "email_verified": student.email_verified,
+        "phone_number": student.phone_number,
+        "student_number": student.student_number,
+        "campus": student.campus,
+    }
+
+
 class ForgotPasswordRequest(BaseModel):
     email: str
 
@@ -52,16 +97,7 @@ def register_student(
     # Hash password
     hashed = hash_password(student_in.password)
 
-    # CREATE JWT VERIFICATION TOKEN
-    verification_token = jwt.encode(
-        {
-            "sub": student_in.email,
-            "type": "email_verification",
-            "exp": datetime.now(timezone.utc) + timedelta(hours=24)
-        },
-        SECRET_KEY,
-        algorithm=ALGORITHM
-    )
+    verification_token = secrets.token_urlsafe(32)
 
     # Create new student
     db_student = models.Student(
@@ -72,98 +108,76 @@ def register_student(
         campus=student_in.campus,
         hashed_password=hashed,
         email_verified=False,
-        verification_token=verification_token,
-        verification_token_expires=datetime.now(timezone.utc) + timedelta(hours=24)
+        verification_token=verification_digest(verification_token),
+        verification_token_expires=datetime.now(timezone.utc) + VERIFICATION_TTL
     )
     db.add(db_student)
     db.commit()
     db.refresh(db_student)
 
-    # SEND VERIFICATION EMAIL
-    try:
-        send_verification_email(
-            student_email=db_student.email,
-            student_name=db_student.full_name,
-            verification_token=verification_token
-        )
-    except Exception as e:
-        logger.warning("Verification email failed (%s)", type(e).__name__)
-
+    deliver_verification_email(db_student.email, db_student.full_name, verification_token)
     return {"message": "Registered! Check your email to verify your account."}
 
 
-# ==================== VERIFY EMAIL ENDPOINT ====================
-@router.get("/verify-email")
-def verify_email(
-    token: str = Query(..., description="Email verification token"),
-    db: Session = Depends(database.get_db)
-):
-    """Verify student email address using the token sent via email"""
+@router.post("/verify-email", response_model=schemas.Token)
+def verify_email(request: VerifyEmailRequest, db: Session = Depends(database.get_db)):
+    """Redeem a verification credential and start a student session."""
+    now = datetime.now(timezone.utc)
+    token = request.token
+    # Support unexpired legacy JWT links that are still stored verbatim.
+    digest = verification_digest(token)
+    candidates = [digest]
+    if token.count(".") == 2:
+        candidates.append(token)
+    match = models.Student.verification_token.in_(candidates)
+
+    student = db.scalars(
+        update(models.Student)
+        .where(match, models.Student.email_verified.is_(False), models.Student.verification_token_expires > now)
+        .values(email_verified=True, verification_token=digest, verification_token_expires=None)
+        .returning(models.Student)
+    ).one_or_none()
+
+    if student is None:
+        credential = db.execute(
+            select(models.Student.email_verified, models.Student.verification_token_expires).where(match)
+        ).one_or_none()
+        if credential and credential.email_verified:
+            raise HTTPException(409, "This verification link has already been used. Sign in to continue.")
+        if credential:
+            expiry = credential.verification_token_expires
+            if expiry is not None and expiry <= now:
+                raise HTTPException(410, "This verification link has expired. Request a new email below.")
+        raise HTTPException(400, "This verification link is invalid. Request a new email below.")
+
+    session = student_session(student)
+    db.commit()
+    return session
 
 
-    if not token:
-        raise HTTPException(status_code=400, detail="No token provided")
-
-    try:
-        # Decode and verify token
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-
-        email: str = payload.get("sub")
-        token_type: str = payload.get("type")
-
-
-        # Must be email verification token
-        if token_type != "email_verification":
-            raise HTTPException(status_code=400, detail="Invalid token type")
-
-        # Find student
-        student = db.query(models.Student).filter(models.Student.email == email).first()
-
-        if not student:
-            raise HTTPException(status_code=404, detail="Student not found")
-
-
-        # Already verified?
-        if student.email_verified:
-            return {
-                "message": "Email already verified. You can log in.",
-                "status": "already_verified"
-            }
-
-        # Check token expiration
-        current_time = datetime.now(timezone.utc)
-        token_expiry = datetime.fromtimestamp(payload["exp"], tz=timezone.utc)
-
-        if current_time > token_expiry:
-            raise HTTPException(
-                status_code=400,
-                detail="Verification link has expired. Please request a new verification email."
-            )
-
-        # Verify token matches stored token
-        if student.verification_token != token:
-            raise HTTPException(status_code=400, detail="Invalid verification token")
-
-        # SUCCESS – Verify email
-        student.email_verified = True
-        student.verification_token = None
-        student.verification_token_expires = None
-        db.commit()
-
-
-        return {
-            "message": "Email verified successfully! You can now log in and apply for accommodation.",
-            "status": "success",
-            "email": email
-        }
-
-    except JWTError:
-        raise HTTPException(status_code=400, detail=f"Invalid or corrupted verification token")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning("Email verification failed (%s)", type(e).__name__)
-        raise HTTPException(status_code=500, detail=f"Verification failed: {str(e)}")
+@router.post("/resend-verification")
+def resend_verification(request: ResendVerificationRequest, db: Session = Depends(database.get_db)):
+    now = datetime.now(timezone.utc)
+    token = secrets.token_urlsafe(32)
+    student = db.execute(
+        update(models.Student)
+        .where(
+            models.Student.email == request.email,
+            models.Student.email_verified.is_(False),
+            or_(
+                models.Student.verification_token_expires.is_(None),
+                models.Student.verification_token_expires <= now + VERIFICATION_TTL - RESEND_COOLDOWN,
+                # A legacy token was issued with a 24-hour lifetime.
+                models.Student.verification_token_expires > now + VERIFICATION_TTL,
+            ),
+        )
+        .values(verification_token=verification_digest(token), verification_token_expires=now + VERIFICATION_TTL)
+        .returning(models.Student.email, models.Student.full_name)
+    ).one_or_none()
+    db.commit()
+    if student:
+        deliver_verification_email(student.email, student.full_name, token)
+    return {"message": "If this account is awaiting verification, check your inbox for a link. Wait a minute before retrying."}
 
 
 # ==================== FORGOT PASSWORD - FIXED ====================
@@ -271,7 +285,7 @@ def reset_password(
 
 
 # ==================== UNIFIED LOGIN ====================
-@router.post("/login", response_model=schemas.Token)
+@router.post("/login", response_model=schemas.Token, response_model_exclude_none=True)
 def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(database.get_db),
@@ -321,19 +335,7 @@ def login(
         if not verify_password(password, student.hashed_password):
             raise HTTPException(status_code=401, detail="Incorrect email or password")
 
-        access_token = create_access_token(
-            data={"sub": student.email, "role": "student", "student_id": student.id},
-            expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        )
-        return {
-            "access_token": access_token,
-            "token_type": "bearer",
-            "role": "student",
-            "email": student.email,
-            "full_name": student.full_name,
-            "student_id": student.id,
-            "email_verified": student.email_verified
-        }
+        return student_session(student)
 
     raise HTTPException(status_code=401, detail="Incorrect email or password")
 
@@ -352,7 +354,7 @@ def get_current_user(
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         email: str = payload.get("sub")
         role: str = payload.get("role")
-        if not email or not role:
+        if not email or role not in {"admin", "student"}:
             raise credentials_exception
     except JWTError:
         raise credentials_exception
@@ -362,7 +364,7 @@ def get_current_user(
     else:
         user = db.query(models.Student).filter(models.Student.email == email).first()
 
-    if not user:
+    if not user or (role == "student" and not user.email_verified):
         raise credentials_exception
 
     return user
@@ -378,6 +380,8 @@ def get_me(current_user = Depends(get_current_user)):
             "phone_number": current_user.phone_number,
             "student_number": current_user.student_number,
             "campus": current_user.campus,
+            "role": "student",
+            "student_id": current_user.id,
             "email_verified": current_user.email_verified,
         }
     else:

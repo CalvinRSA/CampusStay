@@ -10,6 +10,11 @@ class Token(BaseModel):
     role: str
     email: str
     full_name: Optional[str] = None
+    student_id: Optional[int] = None
+    email_verified: Optional[bool] = None
+    phone_number: Optional[str] = None
+    student_number: Optional[str] = None
+    campus: Optional[str] = None
 
 
 # ==================== STUDENT ====================

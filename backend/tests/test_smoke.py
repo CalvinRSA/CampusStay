@@ -1,6 +1,8 @@
 """API smoke coverage with disposable PostgreSQL and mocked providers."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 from os import environ
 import re
 from unittest import TestCase
@@ -22,7 +24,7 @@ class CampusStaySmokeTest(TestCase):
 
         from app import database, models
         from app.core import email_utils
-        from app.core.security import hash_password
+        from app.core.security import create_access_token, hash_password
         from app.main import app
         from app.routers import admin, applications
         self.addCleanup(database.engine.dispose)
@@ -35,6 +37,7 @@ class CampusStaySmokeTest(TestCase):
             assert client.get('/openapi.json').status_code == 200
             assert set(inspect(database.engine).get_table_names()) == set(models.Base.metadata.tables)
             assert client.get('/admin/stats').status_code == 401
+            assert client.get('/public/metrics').json() == {'listings': 0, 'verified_students': 0}
 
             def ok(response, status=200):
                 assert response.status_code == status, (response.request.url.path, response.status_code)
@@ -73,10 +76,36 @@ class CampusStaySmokeTest(TestCase):
                     'student_number': '123456789', 'campus': 'Pretoria Campus', 'password': password,
                 }))
                 assert login(student_email, password).status_code == 403
-                ok(client.get('/auth/verify-email', params={'token': mail_token('/verify-email')}))
-                student_headers = auth_headers(student_email, password, 'student')
+                token = mail_token('/verify-email')
+                with database.SessionLocal() as db:
+                    student = db.query(models.Student).filter_by(email=student_email).one()
+                    assert student.verification_token != token
+                    assert len(student.verification_token) == 64
+
+                # A link preview cannot verify the account or issue a session.
+                assert client.get('/auth/verify-email', params={'token': token}).status_code == 405
+                assert login(student_email, password).status_code == 403
+                assert client.get('/public/metrics').json()['verified_students'] == 0
+
+                def redeem():
+                    return client.post('/auth/verify-email', json={'token': token})
+
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    responses = list(executor.map(lambda _: redeem(), range(2)))
+                assert sorted(response.status_code for response in responses) == [200, 409]
+                success = next(response for response in responses if response.status_code == 200)
+                student_session = ok(success)
+                assert student_session['role'] == 'student'
+                assert success.headers['cache-control'] == 'no-store'
+                student_headers = {'Authorization': f"Bearer {student_session['access_token']}"}
+                assert auth_headers(student_email, password, 'student')
+                replay = redeem()
+                assert replay.status_code == 409
+                assert 'already been used' in replay.json()['detail']
+                assert 'access_token' not in replay.json()
                 assert client.get('/admin/stats', headers=student_headers).status_code == 403
                 assert client.get('/applications/my-applications', headers=admin_headers).status_code == 403
+                assert client.get('/students/applications/my-applications', headers=admin_headers).status_code == 403
                 ok(client.get('/admin/stats', headers=admin_headers))
                 ok(client.get('/auth/me', headers=student_headers))
 
@@ -88,6 +117,9 @@ class CampusStaySmokeTest(TestCase):
                 assert property_upload.call_args.kwargs['Key'].startswith(f'properties/{property_id}/')
                 assert ok(client.get('/students/properties'))
                 ok(client.get(f'/students/properties/{property_id}'))
+                metrics = client.get('/public/metrics')
+                assert metrics.json() == {'listings': 1, 'verified_students': 1}
+                assert metrics.headers['cache-control'] == 'public, max-age=60'
 
                 item = ok(client.post('/students/applications/my-applications', headers=student_headers,
                                       json={'property_id': property_id, 'notes': 'Sample application'}))
@@ -106,3 +138,40 @@ class CampusStaySmokeTest(TestCase):
                     'token': mail_token('/reset-password'), 'new_password': new_password,
                 }))
                 auth_headers(student_email, new_password, 'student')
+
+                second_email = 'smoke-expired@example.com'
+                ok(client.post('/auth/register', json={
+                    'full_name': 'Sample Expired', 'email': second_email, 'phone_number': '0105550101',
+                    'student_number': '123456788', 'campus': 'Pretoria Campus', 'password': password,
+                }))
+                expired = mail_token('/verify-email')
+                with database.SessionLocal() as db:
+                    student = db.query(models.Student).filter_by(email=second_email).one()
+                    student.verification_token_expires = datetime.now(timezone.utc) - timedelta(seconds=1)
+                    db.commit()
+                assert client.post('/auth/verify-email', json={'token': expired}).status_code == 410
+                assert client.post('/auth/verify-email', json={'token': 'invalid'}).status_code == 400
+                sent_before = send.call_count
+                resend = client.post('/auth/resend-verification', json={'email': second_email})
+                assert resend.status_code == 200
+                fresh = mail_token('/verify-email')
+                assert fresh != expired
+                assert send.call_count == sent_before + 1
+                assert client.post('/auth/resend-verification', json={'email': second_email}).json() == resend.json()
+                assert client.post('/auth/resend-verification', json={'email': 'unknown@example.com'}).json() == resend.json()
+                assert send.call_count == sent_before + 1
+                assert client.post('/auth/verify-email', json={'token': expired}).status_code == 400
+                assert client.post('/auth/verify-email', json={'token': fresh}).status_code == 200
+
+                legacy_email = 'smoke-legacy@example.com'
+                legacy_token = create_access_token({'sub': legacy_email, 'type': 'email_verification'})
+                with database.SessionLocal() as db:
+                    db.add(models.Student(
+                        email=legacy_email, full_name='Legacy Signup', phone_number='0105550102',
+                        student_number='123456787', campus='Pretoria Campus', hashed_password=hash_password(password),
+                        verification_token=legacy_token,
+                        verification_token_expires=datetime.now(timezone.utc) + timedelta(hours=1),
+                    ))
+                    db.commit()
+                assert client.post('/auth/verify-email', json={'token': legacy_token}).status_code == 200
+                assert client.post('/auth/verify-email', json={'token': legacy_token}).status_code == 409
