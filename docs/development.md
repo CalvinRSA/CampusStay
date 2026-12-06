@@ -36,11 +36,11 @@ Starting the API calls SQLAlchemy's `create_all` against the configured database
 
 ## Checks
 
-From `frontend/`, run `npm ci`, `npm run typecheck`, `npm run build` and `npm run lint`. Commit `package-lock.json` along with intentional dependency changes. There is no frontend test script.
+From `frontend/`, run `npm ci`, `npm run typecheck`, `npm run build` and `npm run lint`. Commit `package-lock.json` along with intentional dependency changes. Install the browser once with `npx playwright install --only-shell chromium`, then run `npm run test:e2e` for the desktop and mobile viewport checks. On Linux use `--with-deps` if system libraries are missing. The browser suite starts a local Vite server and mocks API responses.
 
-The GitHub Actions workflow runs on pull requests and on pushes to `main`. The **Frontend** job installs from the lockfile, runs lint and TypeScript checks, builds, and checks the static output. The **Backend** job provisions PostgreSQL 17 and runs the API smoke test with test credentials and mocked provider calls. Render remains responsible for deployment after merge.
+The GitHub Actions workflow runs on pull requests and on pushes to `main`. The **Frontend** job installs from the lockfile, runs lint and TypeScript checks, builds, checks the static output, and runs the browser suite. The **Backend** job provisions PostgreSQL 17 and runs the API smoke test with test credentials and mocked provider calls. Render remains responsible for deployment after merge.
 
-The lint command uses [ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions) for existing errors by file and rule, and a limit of two existing warnings. If a change resolves a suppressed issue, run `npm run lint -- --prune-suppressions` and commit the reduced baseline.
+The lint command uses [ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions) for existing errors by file and rule. Any unsuppressed lint warning or error fails CI. If a change resolves a suppressed issue, run `npm run lint -- --prune-suppressions` and commit the reduced baseline.
 
 From `backend/`, create an empty local PostgreSQL database named `campusstay_test`. Use the same setup as above with this database name. Then run the following in your virtual environment:
 
@@ -58,9 +58,8 @@ Use a fresh database for each run. The test creates sample accounts, a property 
 
 If the API fails before startup, check the database connection, signing key and all five R2 variables. If the dev browser receives a proxy error, start Uvicorn and verify the port matches `VITE_API_PROXY_TARGET`. To test the production build with the local API, build with `VITE_API_BASE_URL=/api npm run build` and run `npm run preview` with the API running.
 
+## Phase 1 baseline
 
-## Cleanup verification
-
-At baseline `228a0a8`, the frontend production build and TypeScript compilation passed. ESLint reported 37 errors and two warnings. After cleanup, the build and type check still pass. ESLint reports 36 errors and two warnings on the same dependency versions. The remaining findings predate the cleanup.
+At baseline `228a0a8`, the frontend production build and TypeScript compilation passed. ESLint reported 37 errors and two warnings. At the end of Phase 1, the build and type check passed. ESLint had 36 errors and two warnings before the baseline suppressions were applied.
 
 The original backend dependency install required a C compiler to build `psycopg2`. The binary distribution installs on the verified Python 3.12 setup and retains the `psycopg2` driver name. The baseline and cleanup API both started against separate disposable PostgreSQL 17 databases and created the same five tables. The cleanup smoke check exercised sign-in, role restrictions, listings, application submission and review, document upload, email verification and password reset. R2 and Resend were mocked.

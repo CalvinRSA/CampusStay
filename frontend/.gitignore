@@ -40,3 +40,7 @@ yarn.lock
 
 # Mac system files
 .DS_Store
+
+# Browser test output
+playwright-report/
+test-results/

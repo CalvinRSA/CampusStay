@@ -37,6 +37,9 @@ jobs:
         run: |
           test -s dist/index.html
           cmp public/_redirects dist/_redirects
+          test -s dist/campusstay.svg
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:e2e
 
   backend:
     name: Backend
