@@ -1,8 +1,13 @@
 # app/database.py
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.ext.declarative import declarative_base
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 Base = declarative_base()
 
@@ -14,7 +19,6 @@ if DATABASE_URL:
     # Convert to psycopg driver + handle SSL correctly
     if DATABASE_URL.startswith("postgresql://"):
         DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
-    print("Connected to cloud PostgreSQL")
 else:
     # Local development fallback
     user = os.getenv("POSTGRES_USER")
@@ -24,7 +28,6 @@ else:
     db = os.getenv("POSTGRES_DB")
     
     DATABASE_URL = f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}?sslmode=disable"
-    print(f"Local DB: postgresql+psycopg://{user}:***@{host}:{port}/{db}")
 
 # === Create engine with safe settings ===
 engine = create_engine(

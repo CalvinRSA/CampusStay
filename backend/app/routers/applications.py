@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -9,6 +10,8 @@ import boto3
 import os
 from uuid import uuid4
 from botocore.client import Config
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/applications", tags=["Applications"])
 
@@ -127,9 +130,8 @@ def create_application(
             property_title=prop.title,
             property_address=prop.address
         )
-        print(f"✅ Confirmation email sent to {current_user.email}")
     except Exception as e:
-        print(f"⚠️ Failed to send confirmation email: {str(e)}")
+        logger.warning("Confirmation email failed (%s)", type(e).__name__)
     
     return {
         "message": "Application submitted successfully! Check your email for next steps.",
@@ -172,7 +174,7 @@ async def update_application(
                 old_key = current_user.proof_of_registration_url.replace(f"{R2_PUBLIC_URL}/", "")
                 s3_client.delete_object(Bucket=R2_BUCKET, Key=old_key)
             except Exception as e:
-                print(f"Failed to delete old proof of registration: {e}")
+                logger.warning("Previous proof of registration deletion failed (%s)", type(e).__name__)
         
         key = f"documents/{current_user.id}/por_{uuid4().hex}.pdf"
         s3_client.put_object(
@@ -196,7 +198,7 @@ async def update_application(
                 old_key = current_user.id_document_url.replace(f"{R2_PUBLIC_URL}/", "")
                 s3_client.delete_object(Bucket=R2_BUCKET, Key=old_key)
             except Exception as e:
-                print(f"Failed to delete old ID copy: {e}")
+                logger.warning("Previous ID copy deletion failed (%s)", type(e).__name__)
         
         key = f"documents/{current_user.id}/id_{uuid4().hex}.pdf"
         s3_client.put_object(

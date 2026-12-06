@@ -1,8 +1,4 @@
--- ========================================
--- CAMPUSSTAY DATABASE SCHEMA - FINAL PRODUCTION VERSION
--- WITH PASSWORD RESET FUNCTIONALITY
--- ========================================
-
+-- Historical schema snapshot for disposable databases only. This script drops tables.
 -- Drop tables in correct order
 DROP TABLE IF EXISTS property_images CASCADE;
 DROP TABLE IF EXISTS applications CASCADE;
@@ -90,14 +86,7 @@ CREATE TABLE applications (
 );
 
 -- ========================================
--- 6. Default Admin
--- ========================================
-INSERT INTO admins (full_name, email, password, hashed_password, is_active)
-VALUES ('CampusStay Admin', 'admin@tut.ac.za', 'admin123', NULL, TRUE)
-ON CONFLICT (email) DO NOTHING;
-
--- ========================================
--- 7. Indexes
+-- 6. Indexes
 -- ========================================
 CREATE INDEX idx_properties_admin ON properties(admin_id);
 CREATE INDEX idx_applications_student ON applications(student_id);
@@ -106,8 +95,3 @@ CREATE INDEX idx_applications_status ON applications(status);
 CREATE INDEX idx_students_email ON students(email);
 CREATE INDEX idx_students_token ON students(verification_token);
 CREATE INDEX idx_students_password_reset_token ON students(password_reset_token);
-
--- ========================================
--- 8. Success Message
--- ========================================
-SELECT 'CampusStay database fully ready! Email verification + Password reset + B2 storage + everything works!' AS status;

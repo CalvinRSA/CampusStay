@@ -1,11 +1,12 @@
 {
-  "name": "student-accommodation-fronend",
+  "name": "campusstay-frontend",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && cp public/_redirects dist/_redirects",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
     "lint": "eslint .",
     "preview": "vite preview"
   },
