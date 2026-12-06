@@ -40,7 +40,6 @@ const App: React.FC = () => {
       if (currentPath.includes('index.html')) {
         const cleanPath = currentPath.replace('/index.html', '');
         const newUrl = `${window.location.origin}${cleanPath}${currentHash}`;
-        console.log('🧹 Cleaning URL:', window.location.href, '→', newUrl);
         window.history.replaceState(null, '', newUrl);
       }
     };
@@ -87,14 +86,12 @@ const App: React.FC = () => {
 
     // Listen for auth changes (from login/logout)
     const handleAuthChange = () => {
-      console.log('Auth change detected');
       setAuth(loadAuth());
     };
 
     // Listen for storage changes from other tabs
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'access_token' || e.key === 'user') {
-        console.log('Storage change detected:', e.key);
         setAuth(loadAuth());
       }
     };

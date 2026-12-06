@@ -1,9 +1,9 @@
+import { API_BASE } from '../utils/api';
 // src/components/VerifyEmail.tsx
 import { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { CheckCircle, XCircle, Loader2, Home, LogIn } from 'lucide-react';
 
-const API_BASE = 'https://campusstay-backend.onrender.com';
 
 export default function VerifyEmail() {
   const [searchParams] = useSearchParams();

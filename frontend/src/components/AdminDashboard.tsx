@@ -1,3 +1,4 @@
+import { API_BASE } from '../utils/api';
 import { useState, useEffect, type FormEvent } from 'react';
 import {
   Home,
@@ -132,7 +133,7 @@ export default function AdminDashboard() {
     removedImages: [] as string[],
   });
 
-  const API = 'https://campusstay-backend.onrender.com/admin';
+  const API = `${API_BASE}/admin`;
 
   const showNotification = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
     const id = Date.now();
@@ -155,8 +156,6 @@ export default function AdminDashboard() {
   const loadData = async () => {
     setLoading(true);
     try {
-      console.log('Loading admin data...'); // Debug
-      console.log('Token:', localStorage.getItem('access_token')?.substring(0, 20) + '...'); // Debug
       
       const [propRes, appRes, statsRes] = await Promise.all([
         fetchWithAuth(`${API}/properties`),
@@ -164,11 +163,6 @@ export default function AdminDashboard() {
         fetchWithAuth(`${API}/stats`),
       ]);
       
-      console.log('Response statuses:', {
-        properties: propRes.status,
-        applications: appRes.status,
-        stats: statsRes.status
-      }); // Debug
       
       if (propRes.ok) setProperties(await propRes.json());
       if (appRes.ok) setApplications(await appRes.json());
@@ -183,7 +177,6 @@ export default function AdminDashboard() {
         showNotification('warning', `Failed to load: ${errors.join(', ')}`);
       }
     } catch (err: any) {
-      console.error('Load data error:', err); // Debug
       showNotification('error', err.message || 'Failed to load data');
     } finally {
       setLoading(false);
@@ -197,7 +190,6 @@ export default function AdminDashboard() {
       const userJson = localStorage.getItem('user');
       const storedUser = userJson ? JSON.parse(userJson) : null;
       
-      console.log('AdminDashboard auth check:', { token: !!storedToken, user: storedUser });
       
       setToken(storedToken);
       setUser(storedUser);

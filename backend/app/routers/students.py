@@ -1,3 +1,4 @@
+import logging
 # app/routers/students.py - UPDATED WITH EMAIL VERIFICATION CHECK
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.orm import Session
@@ -8,6 +9,8 @@ import boto3
 import os
 from uuid import uuid4
 from botocore.client import Config
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/applications", tags=["Students"])
 
@@ -128,9 +131,8 @@ def create_application(
             property_title=prop.title,
             property_address=prop.address
         )
-        print(f"✅ Confirmation email sent to {student.email}")
     except Exception as e:
-        print(f"⚠️ Failed to send confirmation email: {str(e)}")
+        logger.warning("Confirmation email failed (%s)", type(e).__name__)
         # Don't fail the application if email fails
     
     return {
@@ -161,7 +163,6 @@ async def update_application(
     if app.status != "pending":
         raise HTTPException(400, "Can only update pending applications")
 
-    documents_uploaded = False
 
     # Upload proof of registration to R2
     if proof_of_registration:
@@ -174,7 +175,7 @@ async def update_application(
                 old_key = student.proof_of_registration_url.replace(f"{R2_PUBLIC_URL}/", "")
                 s3_client.delete_object(Bucket=R2_BUCKET, Key=old_key)
             except Exception as e:
-                print(f"Failed to delete old proof of registration: {e}")
+                logger.warning("Previous proof of registration deletion failed (%s)", type(e).__name__)
         
         key = f"documents/{student.id}/por_{uuid4().hex}.pdf"
         s3_client.put_object(
@@ -185,7 +186,6 @@ async def update_application(
             ACL="public-read"
         )
         student.proof_of_registration_url = get_public_url(key)
-        documents_uploaded = True
 
     # Upload ID copy to R2
     if id_copy:
@@ -198,7 +198,7 @@ async def update_application(
                 old_key = student.id_document_url.replace(f"{R2_PUBLIC_URL}/", "")
                 s3_client.delete_object(Bucket=R2_BUCKET, Key=old_key)
             except Exception as e:
-                print(f"Failed to delete old ID copy: {e}")
+                logger.warning("Previous ID copy deletion failed (%s)", type(e).__name__)
         
         key = f"documents/{student.id}/id_{uuid4().hex}.pdf"
         s3_client.put_object(
@@ -209,19 +209,11 @@ async def update_application(
             ACL="public-read"
         )
         student.id_document_url = get_public_url(key)
-        documents_uploaded = True
 
     # Update funding status
     app.funding_approved = funding_approved
     
     db.commit()
-    
-    # Send thank you email if documents were uploaded
-    if documents_uploaded:
-        try:
-            print(f"✅ Documents uploaded successfully for {student.email}")
-        except Exception as e:
-            print(f"⚠️ Error after document upload: {str(e)}")
     
     return {
         "message": "Application updated successfully! Your documents will be reviewed shortly.",

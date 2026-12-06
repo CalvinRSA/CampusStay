@@ -1,3 +1,4 @@
+import { API_BASE } from '../utils/api';
 import { useState, useEffect, type FormEvent } from 'react';
 import {
   Home,
@@ -124,7 +125,7 @@ export default function StudentsDashboard() {
     confirm_password: '',
   });
 
-  const API = 'https://campusstay-backend.onrender.com/students';
+  const API = `${API_BASE}/students`;
 
   const showNotification = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
     const id = Date.now();
@@ -147,7 +148,7 @@ export default function StudentsDashboard() {
     const [propsRes, appsRes, profRes] = await Promise.all([
       fetchWithAuth(`${API}/properties`),
       fetchWithAuth(`${API}/applications/my-applications`),
-      fetchWithAuth('https://campusstay-backend.onrender.com/auth/me'), // ✅ Use /auth/me directly
+      fetchWithAuth(`${API_BASE}/auth/me`), // ✅ Use /auth/me directly
     ]);
 
       if (propsRes.ok) {
@@ -181,7 +182,6 @@ export default function StudentsDashboard() {
       const userJson = localStorage.getItem('user');
       const storedUser = userJson ? JSON.parse(userJson) : null;
       
-      console.log('StudentsDashboard auth check:', { token: !!storedToken, user: storedUser });
       
       setToken(storedToken);
       setUser(storedUser);
@@ -369,7 +369,7 @@ export default function StudentsDashboard() {
         payload.new_password = editProfileForm.new_password;
       }
 
-      const res = await fetchWithAuth('https://campusstay-backend.onrender.com/auth/update-profile', {
+      const res = await fetchWithAuth(`${API_BASE}/auth/update-profile`, {
         method: 'PUT',
         body: JSON.stringify(payload),
       });

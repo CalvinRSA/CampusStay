@@ -1,3 +1,4 @@
+import logging
 # app/routers/admin.py - UPDATED WITH OUTCOME EMAILS
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from typing import List
@@ -9,6 +10,8 @@ import boto3
 import os
 from uuid import uuid4
 from botocore.client import Config
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -122,7 +125,7 @@ async def update_property(
             key = url.replace(f"{R2_PUBLIC_URL}/", "")
             s3_client.delete_object(Bucket=R2_BUCKET, Key=key)
         except Exception as e:
-            print(f"Failed to delete image: {e}")
+            logger.warning("Property image deletion failed (%s)", type(e).__name__)
         db.query(models.PropertyImage).filter(
             models.PropertyImage.image_url == url
         ).delete()
@@ -171,7 +174,7 @@ def delete_property(
             key = img.image_url.replace(f"{R2_PUBLIC_URL}/", "")
             s3_client.delete_object(Bucket=R2_BUCKET, Key=key)
         except Exception as e:
-            print(f"Failed to delete image: {e}")
+            logger.warning("Property image deletion failed (%s)", type(e).__name__)
 
     db.query(models.PropertyImage).filter(
         models.PropertyImage.property_id == property_id
@@ -379,9 +382,8 @@ def approve_application(
             property_title=prop.title,
             property_address=prop.address
         )
-        print(f"✅ Approval email sent to {student.email}")
     except Exception as e:
-        print(f"⚠️ Failed to send approval email: {str(e)}")
+        logger.warning("Approval email failed (%s)", type(e).__name__)
         # Don't fail the approval if email fails
     
     return {
@@ -429,9 +431,8 @@ def reject_application(
             property_title=prop.title,
             property_address=prop.address
         )
-        print(f"✅ Rejection email sent to {student.email}")
     except Exception as e:
-        print(f"⚠️ Failed to send rejection email: {str(e)}")
+        logger.warning("Rejection email failed (%s)", type(e).__name__)
         # Don't fail the rejection if email fails
     
     return {

@@ -1,9 +1,9 @@
+import { API_BASE } from '../utils/api';
 // src/components/ResetPassword.tsx
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Home, Lock, CheckCircle, AlertCircle, LogIn, Loader2 } from 'lucide-react';
 
-const API_BASE = 'https://campusstay-backend.onrender.com';
 
 export default function ResetPassword() {
   const [searchParams] = useSearchParams();

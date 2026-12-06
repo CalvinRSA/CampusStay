@@ -1,3 +1,4 @@
+import logging
 # app/routers/property.py
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -5,6 +6,8 @@ from sqlalchemy.orm import Session
 from .. import models, database
 
 # ✅ IMPORTANT: Set redirect_slashes=False to prevent 307 redirects
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/properties", tags=["Properties"], redirect_slashes=False)
 
 
@@ -34,7 +37,7 @@ def get_properties(db: Session = Depends(database.get_db)):
         
         return result
     except Exception as e:
-        print(f"❌ Error in get_properties: {str(e)}")
+        logger.error("Property listing failed (%s)", type(e).__name__)
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error fetching properties: {str(e)}")

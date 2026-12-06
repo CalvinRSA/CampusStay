@@ -1,7 +1,7 @@
 # app/core/email_utils.py - FIXED VERSION
 import os
 import resend
-import traceback
+import logging
 from urllib.parse import quote
 
 # Resend Configuration
@@ -14,15 +14,7 @@ FRONTEND_URL = os.getenv("FRONTEND_URL", "https://campusstay.co.za").rstrip('/')
 if RESEND_API_KEY:
     resend.api_key = RESEND_API_KEY
 
-# Debug config on import
-print("\n" + "="*60)
-print("📧 RESEND EMAIL CONFIGURATION CHECK")
-print("="*60)
-print(f"RESEND_API_KEY: {'✓ SET' if RESEND_API_KEY else '❌ NOT SET'}")
-print(f"RESEND_FROM_EMAIL: {RESEND_FROM_EMAIL}")
-print(f"FROM_NAME: {FROM_NAME}")
-print(f"FRONTEND_URL: {FRONTEND_URL}")
-print("="*60 + "\n")
+logger = logging.getLogger(__name__)
 
 
 def send_email(to_email: str, subject: str, html_body: str, text_body: str = None):
@@ -30,19 +22,10 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str = Non
     
     # Check configuration
     if not RESEND_API_KEY:
-        error_msg = "❌ RESEND_API_KEY not configured in environment"
-        print(error_msg)
-        print("   To fix this:")
-        print("   1. Go to https://resend.com/api-keys")
-        print("   2. Create an API key")
-        print("   3. Add it to Render as RESEND_API_KEY")
+        logger.warning("Email delivery skipped because RESEND_API_KEY is unset")
         return False
     
     try:
-        print(f"\n📨 Attempting to send email to {to_email}")
-        print(f"   Subject: {subject}")
-        print(f"   From: {FROM_NAME} <{RESEND_FROM_EMAIL}>")
-        
         params = {
             "from": f"{FROM_NAME} <{RESEND_FROM_EMAIL}>",
             "to": [to_email],
@@ -54,16 +37,10 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str = Non
             params["text"] = text_body
         
         response = resend.Emails.send(params)
-        
-        # Success: response is a dict with 'id'
-        print(f"✅ Email successfully sent! Resend ID: {response.get('id')}\n")
+        logger.info("Resend accepted email %s", response.get("id"))
         return True
-        
-    except Exception as e:
-        print(f"\n❌ Failed to send email via Resend!")
-        print(f"   Error: {str(e)}")
-        print(f"   Type: {type(e).__name__}")
-        traceback.print_exc()
+    except Exception as exc:
+        logger.warning("Resend delivery failed (%s)", type(exc).__name__)
         return False
 
 
@@ -151,17 +128,7 @@ def send_verification_email(student_email: str, student_name: str, verification_
     CampusStay - Tshwane University of Technology
     """
     
-    print(f"\n🔗 Verification link generated:")
-    print(f"   {verification_link[:100]}..." if len(verification_link) > 100 else f"   {verification_link}")
-    
-    result = send_email(student_email, subject, html_body, text_body)
-          
-    if not result:
-        print(f"\n⚠️  VERIFICATION EMAIL FAILED TO SEND!")
-        print(f"   Student can still verify manually using this link:")
-        print(f"   {verification_link}\n")
-    
-    return result
+    return send_email(student_email, subject, html_body, text_body)
 
 
 def send_password_reset_email(student_email: str, student_name: str, reset_token: str):
@@ -245,17 +212,7 @@ def send_password_reset_email(student_email: str, student_name: str, reset_token
     CampusStay - Tshwane University of Technology
     """
     
-    print(f"\n🔗 Password reset link generated:")
-    print(f"   {reset_link[:100]}..." if len(reset_link) > 100 else f"   {reset_link}")
-    
-    result = send_email(student_email, subject, html_body, text_body)
-    
-    if not result:
-        print(f"\n⚠️  PASSWORD RESET EMAIL FAILED TO SEND!")
-        print(f"   Student can still reset password manually using this link:")
-        print(f"   {reset_link}\n")
-    
-    return result
+    return send_email(student_email, subject, html_body, text_body)
 
 
 def send_application_confirmation_email(

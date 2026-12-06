@@ -22,7 +22,6 @@ export async function login(data: LoginData) {
     body: new URLSearchParams({ username: data.email, password: data.password }),
   });
 
-  console.log('Login response:', res);
 
   // Store auth data
   localStorage.setItem('access_token', res.access_token);
@@ -34,7 +33,6 @@ export async function login(data: LoginData) {
     student_id: res.student_id || null,
   };
   
-  console.log('Storing user info:', userInfo);
   localStorage.setItem('user', JSON.stringify(userInfo));
 
   // Dispatch event to trigger App.tsx rerender
@@ -42,7 +40,6 @@ export async function login(data: LoginData) {
 
   // ✅ ADDED: Manually redirect to correct dashboard
   const redirectPath = userInfo.role === 'admin' ? '/admin/dashboard' : '/student/dashboard';
-  console.log('Redirecting to:', redirectPath);
   window.location.hash = redirectPath;
 
   return res;
@@ -61,9 +58,4 @@ export function logout() {
   window.dispatchEvent(new Event('auth-change'));
   // ✅ FIXED: Use hash navigation instead of replace
   window.location.hash = '/';
-}
-
-export function getCurrentUser() {
-  const json = localStorage.getItem('user');
-  return json ? JSON.parse(json) : null;
 }
